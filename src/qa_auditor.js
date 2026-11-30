@@ -207,10 +207,10 @@ export class SiteQAAuditor {
                         const safeFallback = 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&q=80&w=800';
                         const fixedTag = img.fullTag.replace(
                             `src="${src}"`,
-                            `src="${safeFallback}" onerror="this.onerror=null; this.src='https://placehold.co/800x600/18181b/ffffff?text=Showcase';"`
+                            `src="${safeFallback}" onerror="this.onerror=null; this.src='${safeFallback}';"`
                         ).replace(
                             `src='${src}'`,
-                            `src="${safeFallback}" onerror="this.onerror=null; this.src='https://placehold.co/800x600/18181b/ffffff?text=Showcase';"`
+                            `src="${safeFallback}" onerror="this.onerror=null; this.src='${safeFallback}';"`
                         );
                         if (fixedTag !== img.fullTag) {
                             html = html.replace(img.fullTag, fixedTag);
@@ -222,9 +222,10 @@ export class SiteQAAuditor {
             } else if (!onerrorMatch) {
                 // Image works, but add safety fallback if autofix
                 if (options.autoFix && !img.fullTag.includes('onerror=')) {
+                    const safeFallback = 'https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&q=80&w=800';
                     const withOnerror = img.fullTag.replace(
                         /<img\s+/i,
-                        `<img onerror="this.onerror=null; this.src='https://placehold.co/800x600/18181b/ffffff?text=Showcase';" `
+                        `<img onerror="this.onerror=null; this.src='${safeFallback}';" `
                     );
                     html = html.replace(img.fullTag, withOnerror);
                     modified = true;
