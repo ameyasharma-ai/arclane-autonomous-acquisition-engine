@@ -712,8 +712,17 @@
                             <button onclick="fillCmdInput('/auto_explore \'Gyms\' \'Patna\' 33'); toggleCmdDrawer(false);" class="p-1.5 bg-slate-950/80 hover:bg-indigo-950/50 hover:border-indigo-500/50 border border-slate-800 rounded-lg text-left text-indigo-300 flex items-center gap-1.5 transition">
                                 <span>🗺️</span> <span class="truncate">/auto_explore</span>
                             </button>
-                            <button onclick="fillCmdInput('/fix 1'); toggleCmdDrawer(false);" class="p-1.5 bg-slate-950/80 hover:bg-pink-950/50 hover:border-pink-500/50 border border-slate-800 rounded-lg text-left text-pink-300 flex items-center gap-1.5 transition">
+                            <button onclick="fillCmdInput('/fix 1'); toggleCmdDrawer(false);" class="p-1.5 bg-slate-950/80 hover:bg-pink-950/50 hover:border-pink-500/50 border border-slate-800 rounded-lg text-left text-pink-300 flex items-center gap-1.5 transition" title="Fix or rebuild single lead by ID">
                                 <span>🔧</span> <span class="truncate">/fix &lt;id&gt;</span>
+                            </button>
+                            <button onclick="fillCmdInput('/build {601:605}'); toggleCmdDrawer(false);" class="p-1.5 bg-slate-950/80 hover:bg-pink-950/50 hover:border-pink-500/50 border border-slate-800 rounded-lg text-left text-pink-300 flex items-center gap-1.5 transition" title="Build specific lead ID or range (e.g. /build 202 or /build {601:605})">
+                                <span>🏗️</span> <span class="truncate">/build {x:y}</span>
+                            </button>
+                            <button onclick="fillCmdInput('/trigger_scrape \'Gyms\' \'Patna\' 100'); toggleCmdDrawer(false);" class="p-1.5 bg-slate-950/80 hover:bg-emerald-950/50 hover:border-emerald-500/50 border border-slate-800 rounded-lg text-left text-emerald-300 flex items-center gap-1.5 transition" title="Scrape leads into CRM sheet without building">
+                                <span>🧲</span> <span class="truncate">/trigger_scrape</span>
+                            </button>
+                            <button onclick="fillCmdInput('/trigger_send 10'); toggleCmdDrawer(false);" class="p-1.5 bg-slate-950/80 hover:bg-emerald-950/50 hover:border-emerald-500/50 border border-slate-800 rounded-lg text-left text-emerald-300 flex items-center gap-1.5 transition" title="Dispatch WhatsApp outreach wave">
+                                <span>📲</span> <span class="truncate">/trigger_send</span>
                             </button>
                             <button onclick="sendCommand('/coverage Gyms Patna'); toggleCmdDrawer(false);" class="p-1.5 bg-slate-950/80 hover:bg-teal-950/50 hover:border-teal-500/50 border border-slate-800 rounded-lg text-left text-teal-300 flex items-center gap-1.5 transition">
                                 <span>📈</span> <span class="truncate">/coverage</span>
@@ -2057,10 +2066,17 @@
         const AVAILABLE_COMMANDS = [
             { cmd: '/status', desc: 'Live system status & funnel health', icon: '📊' },
             { cmd: '/today', desc: "Today's acquisition strategy", icon: '📅' },
+            { cmd: "/trigger_scrape 'Gyms' 'Patna' 100", desc: 'Scrape leads into CRM without building', icon: '🧲' },
+            { cmd: '/trigger_analyse 5', desc: 'Audit & build next N pending leads', icon: '📋' },
+            { cmd: '/build 202', desc: 'Build or rebuild a single lead by ID', icon: '🏗️' },
+            { cmd: '/build {601:605}', desc: 'Build a specific range of leads (max 30)', icon: '🏗️' },
+            { cmd: '/fix 1', desc: 'Fix & rebuild lead by ID (or /fix 1:10)', icon: '🔧' },
+            { cmd: '/build_url https://maps.app.goo.gl/...', desc: 'Scrape, audit & build from Maps URL', icon: '🔗' },
             { cmd: "/run_full 'Gyms' 'Patna' 1", desc: '360° pipeline for 1 lead', icon: '🚀' },
             { cmd: "/trigger_stream 'Gyms' 'Patna' 10", desc: 'Stream scrape & build 10 leads', icon: '⚡' },
+            { cmd: "/stream_scrape_vision 'Gyms' 'Kankarbagh' 'Patna' 10", desc: 'Vision AI stream scrape & build', icon: '👁️' },
             { cmd: "/auto_explore 'Gyms' 'Patna' 33", desc: 'Auto explore micro-localities', icon: '🗺️' },
-            { cmd: '/fix 1', desc: 'Fix lead audit by ID', icon: '🔧' },
+            { cmd: '/trigger_send 10', desc: 'Dispatch WhatsApp outreach wave', icon: '📲' },
             { cmd: '/coverage Gyms Patna', desc: 'Locality coverage report', icon: '📈' },
             { cmd: '/target 25', desc: 'Lower target live while running', icon: '🎯' },
             { cmd: '/reset_plan', desc: 'Reset to automated 24/7 plan', icon: '🔄' },
@@ -2285,15 +2301,15 @@
                         </div>
                         <div class="flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700">
                             <div>
-                                <code class="text-pink-300 font-mono font-bold">/fix &lt;id&gt;</code> or <code class="text-pink-300 font-mono font-bold">/fix &lt;start:end&gt;</code>
-                                <p class="text-[11px] text-slate-400">Re-synthesize specific lead by ID or range (e.g. <code>/fix 202</code> or <code>/fix 1:10</code>).</p>
+                                <code class="text-pink-300 font-mono font-bold">/build &lt;id&gt;</code> or <code class="text-pink-300 font-mono font-bold">/build {start:end}</code> <span class="text-[10px] text-slate-400">(alias: <code>/fix</code>)</span>
+                                <p class="text-[11px] text-slate-400">Build/rebuild a single lead or a batch (max 30). Examples: <code>/build 202</code>, <code>/build {601:605}</code>, <code>/fix 601-605</code>.</p>
                             </div>
-                            <button onclick="fillCmdInput('/fix 1'); closeHelpModal();" class="px-2.5 py-1 bg-pink-600/30 hover:bg-pink-600/50 text-pink-200 border border-pink-500/40 rounded text-[10px] font-bold">Use</button>
+                            <button onclick="fillCmdInput('/build {601:605}'); closeHelpModal();" class="px-2.5 py-1 bg-pink-600/30 hover:bg-pink-600/50 text-pink-200 border border-pink-500/40 rounded text-[10px] font-bold">Use</button>
                         </div>
                         <div class="flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700">
                             <div>
                                 <code class="text-amber-300 font-mono font-bold">/trigger_analyse [maxLeads]</code>
-                                <p class="text-[11px] text-slate-400">Scans Google Sheets for unbuilt leads, audits, and deploys sites.</p>
+                                <p class="text-[11px] text-slate-400">Scans Google Sheets for unbuilt scraped leads, audits, and deploys sites. Example: <code>/trigger_analyse 5</code>.</p>
                             </div>
                             <button onclick="fillCmdInput('/trigger_analyse 5'); closeHelpModal();" class="px-2.5 py-1 bg-amber-600/30 hover:bg-amber-600/50 text-amber-200 border border-amber-500/40 rounded text-[10px] font-bold">Use</button>
                         </div>
