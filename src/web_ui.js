@@ -13,6 +13,7 @@ import { loadGoogleSheet, clearCrmSheet, clearHostedCrmFields } from './sheets.j
 import { agencyPublisher } from './agency_publisher.js';
 import { photoPolicy } from './engine/photo_policy.js';
 import { WebsiteBuilder } from './builder.js';
+import { LLMClient } from './llm.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,6 +69,7 @@ class WebUIServer {
         this.approvalQueue = new ApprovalQueue();
         this.dedup = new DeduplicationEngine();
         this.followUp = new FollowUpEngine();
+        this.llmClient = new LLMClient();
 
         // Security Middlewares & Headers
         this.app.use((req, res, next) => {
@@ -578,6 +580,69 @@ class WebUIServer {
             }
 
             res.json({ success: true, handled });
+        });
+
+        // 7b. AI Command Assistant API (uses gemini-flash-lite-latest via process.env.API)
+        this.app.post('/api/command-assistant', async (req, res) => {
+            const { message, history } = req.body || {};
+            if (!message || typeof message !== 'string') {
+                return res.status(400).json({ success: false, error: 'Message is required' });
+            }
+
+            const systemPrompt = `You are the Arclane Controller Bot Command Assistant.
+Answer user questions about how to run commands in the Controller Bot Terminal concisely and accurately.
+Always wrap exact copy-pasteable commands in backticks (e.g. \`/trigger_scrape 'Gyms' 'Patna' 100\`).
+Never invent commands that are not listed below.
+
+AVAILABLE CONTROLLER BOT COMMANDS:
+- \`/trigger_scrape [query] [city] [count]\` — Scrapes Google Maps leads directly into the Google Sheet CRM WITHOUT building websites. Example: \`/trigger_scrape 'Gyms' 'Patna' 100\`.
+- \`/trigger_analyse [maxLeads]\` — Scans the Google Sheet for unbuilt scraped leads, runs AI audit, and builds & deploys sites. Example: \`/trigger_analyse 5\`.
+- \`/build <id>\` or \`/build {start:end}\` (aliases: \`/fix\`, \`/fix_lead\`, \`/build_lead\`, \`/rebuild\`) — Builds or rebuilds a specific lead by Client ID or range (max 30 per batch). Examples: \`/build 202\`, \`/build {601:605}\`, \`/fix 601-605\`.
+- \`/build_url <maps_url>\` — Scrapes, audits, and builds a site directly from a single Google Maps URL. Example: \`/build_url https://maps.app.goo.gl/...\`.
+- \`/run_full [query] [city] [count]\` — Complete 360° pipeline: Scrape -> Audit -> Build -> Deploy -> WhatsApp hook. Example: \`/run_full 'Gyms' 'Patna' 1\`.
+- \`/trigger_stream [query] [city] [count]\` — Real-time concurrent stream scrape & build. Example: \`/trigger_stream 'Gyms' 'Patna' 10\`.
+- \`/stream_scrape_vision [query] [locality] [city] [count]\` (aliases: \`/run_vision\`, \`/vision\`) — Vision AI stream scrape & build for a locality. Example: \`/stream_scrape_vision 'Gyms' 'Kankarbagh' 'Patna' 10\`.
+- \`/auto_explore [query] [city] [count]\` — Autonomous micro-locality exploration across a city. Example: \`/auto_explore 'Gyms' 'Patna' 33\`.
+- \`/trigger_send [count]\` — Dispatches WhatsApp outreach wave to built leads. Example: \`/trigger_send 10\`.
+- \`/audit_sites\` (aliases: \`/check_sites\`, \`/qa_sites\`, \`/qa\`) — Runs QA audit on built websites.
+- \`/coverage [niche] [city]\` — Shows micro-locality coverage and lead count. Example: \`/coverage Gyms Patna\`.
+- \`/target <number>\` or \`/set_target <number>\` — Dynamically lowers the live scraper target without losing the queue. Example: \`/target 25\`.
+- \`/status\` — Live bot status, active task, and schedule.
+- \`/today\` — Today's acquisition strategy & target niche.
+- \`/reset_plan\` — Aborts manual task and restores the automated 24/7 plan.
+- \`/abort\` or \`/stop\` — Emergency halt for active scrapers and builders.
+- \`/login\` — Opens headed Chromium for WhatsApp Web QR authentication.
+
+STANDALONE CRM BOT COMMANDS (src/index.js):
+- \`/analyse --range [x:y] - {a,b,c}\` — Runs end-to-end scrape/audit/build for IDs x to y, excluding a,b,c.
+
+If the user wants to scrape 100 leads and only build a handful, tell them to run \`/trigger_scrape 'Gyms' 'Patna' 100\` first, check the assigned Client IDs in the sheet, and then run \`/build {601:605}\` (or \`/trigger_analyse 5\`).`;
+
+            const recentHistory = Array.isArray(history)
+                ? history.slice(-6).filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+                : [];
+
+            const messages = [
+                { role: 'system', content: systemPrompt },
+                ...recentHistory,
+                { role: 'user', content: message }
+            ];
+
+            try {
+                let reply;
+                let usedModel = 'gemini-flash-lite-latest';
+                try {
+                    reply = await this.llmClient.callGemini(messages, 'gemini-flash-lite-latest', 30000);
+                } catch (geminiErr) {
+                    console.warn(`[CommandAssistant] Gemini call failed (${geminiErr.message}), trying fallback...`);
+                    reply = await this.llmClient.callOpenRouterWithFallback(messages);
+                    usedModel = 'openrouter-fallback';
+                }
+                res.json({ success: true, reply, model: usedModel });
+            } catch (err) {
+                console.error('[CommandAssistant] Error:', err.message);
+                res.status(500).json({ success: false, error: err.message });
+            }
         });
 
         // 8. Clear Chat History API

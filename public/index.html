@@ -657,6 +657,9 @@
                         <button onclick="openQaModal()" class="px-2.5 sm:px-3 py-1.5 bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-300 hover:text-white border border-indigo-500/40 hover:border-indigo-400 text-xs font-bold rounded-lg transition flex items-center gap-1 shadow-sm" title="Audit websites for broken assets, syntax, and mobile responsiveness">
                             🔍 <span class="hidden sm:inline">Audit Sites (QA)</span><span class="sm:hidden">QA</span>
                         </button>
+                        <button onclick="toggleAiAssistant(true)" class="px-2.5 sm:px-3 py-1.5 bg-violet-500/20 hover:bg-violet-500/35 text-violet-300 hover:text-white border border-violet-500/40 text-xs font-bold rounded-lg transition flex items-center gap-1 shadow-sm" title="Ask AI about commands (flash-lite-latest)">
+                            ✨ <span class="hidden sm:inline">Ask AI</span><span class="sm:hidden">AI</span>
+                        </button>
                         <button onclick="openHelpModal()" class="px-2.5 sm:px-3 py-1.5 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-xs font-semibold rounded-lg transition flex items-center gap-1 shadow-sm" title="View all available commands and syntax">
                             ❓ <span class="hidden sm:inline">Help & Commands</span><span class="sm:hidden">Help</span>
                         </button>
@@ -2438,6 +2441,134 @@
             </div>
         </div>
     </div>
+
+    <!-- FLOATING AI COMMAND ASSISTANT CHATBOX -->
+    <button id="btn-ai-assistant-fab" onclick="toggleAiAssistant()" class="fixed bottom-5 right-5 z-40 px-4 py-2.5 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-bold shadow-2xl shadow-violet-900/40 border border-violet-400/30 flex items-center gap-2 transition hover:scale-105 active:scale-95" title="Ask AI about Controller Bot commands">
+        <span>✨</span> <span>Ask AI Commands</span>
+    </button>
+
+    <div id="ai-cmd-chatbox" class="hidden fixed bottom-20 right-4 sm:right-5 z-50 w-[calc(100vw-2rem)] sm:w-96 bg-slate-900/95 border border-violet-500/40 rounded-2xl shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden max-h-[70vh]">
+        <div class="px-4 py-3 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+                <span class="text-base">✨</span>
+                <div>
+                    <h4 class="text-xs font-bold text-white leading-tight">AI Command Assistant</h4>
+                    <span class="text-[10px] font-mono text-violet-300">gemini-flash-lite-latest</span>
+                </div>
+            </div>
+            <button onclick="toggleAiAssistant(false)" class="text-slate-400 hover:text-white text-lg leading-none p-1">&times;</button>
+        </div>
+
+        <div id="ai-chat-messages" class="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs custom-scroll min-h-[200px] max-h-[340px]">
+            <div class="bg-slate-800/80 border border-slate-700/70 rounded-xl p-2.5 text-slate-200 leading-relaxed">
+                Ask me how to run any scraper, builder, or WhatsApp command. Click any suggested command to paste it straight into the terminal.
+            </div>
+        </div>
+
+        <div class="px-3 py-1.5 bg-slate-950/60 border-t border-slate-800/80 flex gap-1.5 overflow-x-auto no-scrollbar">
+            <button type="button" onclick="askAiQuick('How do I scrape 100 gym leads in Patna and only build 5 of them?')" class="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 whitespace-nowrap border border-slate-700">Scrape 100 &amp; build 5</button>
+            <button type="button" onclick="askAiQuick('How do I rebuild a single lead by ID?')" class="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 whitespace-nowrap border border-slate-700">Rebuild 1 lead</button>
+            <button type="button" onclick="askAiQuick('How do I send a WhatsApp outreach wave?')" class="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 whitespace-nowrap border border-slate-700">WhatsApp wave</button>
+        </div>
+
+        <form onsubmit="sendAiAssistantQuery(event)" class="p-2.5 bg-slate-950 border-t border-slate-800 flex items-center gap-2">
+            <input id="ai-chat-input" type="text" placeholder="Ask about a command..." class="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-violet-500" autocomplete="off">
+            <button id="ai-chat-send" type="submit" class="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-bold transition">Ask</button>
+        </form>
+    </div>
+
+    <script>
+        const aiChatHistory = [];
+
+        function toggleAiAssistant(forceState) {
+            const box = document.getElementById('ai-cmd-chatbox');
+            if (!box) return;
+            const willOpen = typeof forceState === 'boolean' ? forceState : box.classList.contains('hidden');
+            box.classList.toggle('hidden', !willOpen);
+            if (willOpen) {
+                const inp = document.getElementById('ai-chat-input');
+                if (inp) setTimeout(() => inp.focus(), 50);
+            }
+        }
+
+        function askAiQuick(promptText) {
+            const inp = document.getElementById('ai-chat-input');
+            if (inp) {
+                inp.value = promptText;
+                sendAiAssistantQuery();
+            }
+        }
+
+        function escapeHtmlSafe(str) {
+            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function formatAiReply(text) {
+            const escaped = escapeHtmlSafe(text);
+            return escaped
+                .replace(/`([^`]+)`/g, (_, code) => {
+                    const isCmd = code.trim().startsWith('/');
+                    if (isCmd) {
+                        const encoded = encodeURIComponent(code.trim());
+                        return `<span class="inline-flex items-center gap-1 bg-slate-950 border border-cyan-500/40 rounded px-1.5 py-0.5 my-0.5 font-mono text-cyan-300">${code}<button type="button" onclick="fillCmdInput(decodeURIComponent('${encoded}'));" class="ml-1 px-1 py-0.2 bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-200 rounded text-[9px] font-sans font-bold">Insert</button></span>`;
+                    }
+                    return `<code class="bg-slate-950 px-1 py-0.5 rounded font-mono text-cyan-300">${code}</code>`;
+                })
+                .replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white font-semibold">$1</strong>')
+                .replace(/\n/g, '<br>');
+        }
+
+        function appendAiMessage(role, htmlOrText) {
+            const container = document.getElementById('ai-chat-messages');
+            if (!container) return null;
+            const div = document.createElement('div');
+            if (role === 'user') {
+                div.className = 'ml-6 bg-violet-600/25 border border-violet-500/40 rounded-xl p-2.5 text-violet-100 leading-relaxed';
+                div.textContent = htmlOrText;
+            } else {
+                div.className = 'mr-3 bg-slate-800/85 border border-slate-700/70 rounded-xl p-2.5 text-slate-200 leading-relaxed';
+                div.innerHTML = htmlOrText;
+            }
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+            return div;
+        }
+
+        async function sendAiAssistantQuery(e) {
+            if (e) e.preventDefault();
+            const inp = document.getElementById('ai-chat-input');
+            const btn = document.getElementById('ai-chat-send');
+            if (!inp || !btn) return;
+            const text = inp.value.trim();
+            if (!text) return;
+
+            inp.value = '';
+            appendAiMessage('user', text);
+            const loadingEl = appendAiMessage('assistant', '<span class="text-slate-400 italic">Thinking with flash-lite-latest...</span>');
+            btn.disabled = true;
+
+            try {
+                const res = await fetch('/api/command-assistant', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: text, history: aiChatHistory })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    throw new Error(data.error || 'Failed to reach AI assistant');
+                }
+                aiChatHistory.push({ role: 'user', content: text });
+                aiChatHistory.push({ role: 'assistant', content: data.reply });
+                if (loadingEl) loadingEl.innerHTML = formatAiReply(data.reply);
+            } catch (err) {
+                if (loadingEl) loadingEl.innerHTML = `<span class="text-rose-400">Error: ${escapeHtmlSafe(err.message)}</span>`;
+            } finally {
+                btn.disabled = false;
+                const container = document.getElementById('ai-chat-messages');
+                if (container) container.scrollTop = container.scrollHeight;
+            }
+        }
+    </script>
 
 </body>
 </html>
