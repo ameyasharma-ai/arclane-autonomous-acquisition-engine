@@ -2514,6 +2514,7 @@
                     }
                     return `<code class="bg-slate-950 px-1 py-0.5 rounded font-mono text-cyan-300">${code}</code>`;
                 })
+                .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer" class="underline text-cyan-300 hover:text-cyan-200 break-all">$2</a>')
                 .replace(/\*\*([^*]+)\*\*/g, '<strong class="text-white font-semibold">$1</strong>')
                 .replace(/\n/g, '<br>');
         }

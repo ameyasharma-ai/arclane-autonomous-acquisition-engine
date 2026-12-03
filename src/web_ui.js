@@ -590,7 +590,7 @@ class WebUIServer {
                 return res.status(400).json({ success: false, error: 'Message is required' });
             }
 
-            const liveContext = await this.getLiveAssistantContext();
+            const liveContext = await this.getLiveAssistantContext(message);
 
             const systemPrompt = `You are the Arclane Controller Bot Command Assistant.
 Answer user questions about commands, workflows, and live CRM/bot state concisely and accurately.
@@ -839,7 +839,7 @@ ${liveContext}`;
         this.commandHandlers['__action'] = handler;
     }
 
-    async getLiveAssistantContext() {
+    async getLiveAssistantContext(userMessage = '') {
         const lines = [];
         const busy = this.getBusyStatus();
         lines.push(`- Process State: ${busy.isBusy ? `BUSY (${busy.reason})` : 'IDLE'}`);
@@ -851,54 +851,74 @@ ${liveContext}`;
             } catch (e) {}
         }
 
+        const requestedIds = new Set(
+            [...String(userMessage).matchAll(/#?(\d{1,5})\b/g)].map(m => parseInt(m[1], 10)).filter(n => n > 0)
+        );
+
         const now = Date.now();
-        if (this._sheetContextCache.text && (now - this._sheetContextCache.ts) < 30000) {
-            lines.push(this._sheetContextCache.text);
+        if (this._sheetContextCache.rows && (now - this._sheetContextCache.ts) < 30000) {
+            lines.push(this._formatSheetSummary(this._sheetContextCache.rows, requestedIds));
             return lines.join('\n');
         }
 
-        let sheetSummary = '';
+        let compactRows = null;
         try {
             const sheetRes = await Promise.race([
                 loadGoogleSheet(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('Sheet timeout')), 3500))
             ]);
             const rows = await sheetRes.sheet.getRows();
-            let builtCount = 0;
-            let unbuiltCount = 0;
-            let maxId = 0;
-            const recent = [];
-            for (const r of rows) {
-                const id = parseInt(r.get('Client ID'), 10) || 0;
-                if (id > maxId) maxId = id;
-                const hosted = (r.get('Agency Hosted URL') || '').trim();
-                const status = (r.get('Current Status') || '').trim();
-                if (hosted || /built|sent|closed/i.test(status)) builtCount++;
-                else unbuiltCount++;
-                recent.push({ id, name: r.get('Business Name') || 'Unknown', status: status || 'Scraped', hosted: Boolean(hosted) });
-            }
-            const tail = recent.slice(-5).map(x => `#${x.id} ${x.name} [${x.status}${x.hosted ? ', Built' : ', Unbuilt'}]`).join('; ');
-            sheetSummary = `- Live Google Sheet: ${rows.length} total leads | Highest Client ID: #${maxId} | Built: ${builtCount} | Unbuilt/Pending: ${unbuiltCount}\n- Latest 5 Leads: ${tail || 'None'}`;
+            compactRows = rows.map(r => ({
+                id: parseInt(r.get('Client ID'), 10) || 0,
+                name: r.get('Business Name') || 'Unknown',
+                status: (r.get('Current Status') || '').trim() || 'Scraped',
+                hosted: (r.get('Agency Hosted URL') || '').trim()
+            }));
         } catch (sheetErr) {
             try {
                 const exportPath = path.join(__dirname, '../data_exports/crm_leads_latest.json');
                 if (fs.existsSync(exportPath)) {
                     const data = JSON.parse(fs.readFileSync(exportPath, 'utf-8'));
                     const arr = Array.isArray(data) ? data : (data.leads || []);
-                    const maxId = arr.reduce((m, l) => Math.max(m, parseInt(l['Client ID'], 10) || 0), 0);
-                    const tail = arr.slice(-5).map(l => `#${l['Client ID']} ${l['Business Name']} [${l['Current Status'] || 'Unknown'}]`).join('; ');
-                    sheetSummary = `- CRM Snapshot (fallback, live sheet unavailable: ${sheetErr.message}): ${arr.length} leads | Highest ID: #${maxId}\n- Latest 5 Leads: ${tail}`;
+                    compactRows = arr.map(l => ({
+                        id: parseInt(l['Client ID'], 10) || 0,
+                        name: l['Business Name'] || 'Unknown',
+                        status: (l['Current Status'] || '').trim() || 'Unknown',
+                        hosted: (l['Agency Hosted URL'] || '').trim()
+                    }));
                 } else {
-                    sheetSummary = `- Live Google Sheet unavailable (${sheetErr.message})`;
+                    lines.push(`- Live Google Sheet unavailable (${sheetErr.message})`);
                 }
             } catch (e) {
-                sheetSummary = `- Live Google Sheet unavailable (${sheetErr.message})`;
+                lines.push(`- Live Google Sheet unavailable (${sheetErr.message})`);
             }
         }
 
-        this._sheetContextCache = { ts: now, text: sheetSummary };
-        lines.push(sheetSummary);
+        if (compactRows) {
+            this._sheetContextCache = { ts: now, rows: compactRows };
+            lines.push(this._formatSheetSummary(compactRows, requestedIds));
+        }
         return lines.join('\n');
+    }
+
+    _formatSheetSummary(rows, requestedIds) {
+        let builtCount = 0;
+        let unbuiltCount = 0;
+        let maxId = 0;
+        const matched = [];
+        for (const r of rows) {
+            if (r.id > maxId) maxId = r.id;
+            if (r.hosted || /built|sent|closed/i.test(r.status)) builtCount++;
+            else unbuiltCount++;
+            if (requestedIds.has(r.id)) matched.push(r);
+        }
+        const fmt = x => `#${x.id} ${x.name} [${x.status}${x.hosted ? `, URL: ${x.hosted}` : ', No URL'}]`;
+        const tail = rows.slice(-5).map(fmt).join('; ');
+        let out = `- Live Google Sheet: ${rows.length} total leads | Highest Client ID: #${maxId} | Built: ${builtCount} | Unbuilt/Pending: ${unbuiltCount}\n- Latest 5 Leads: ${tail || 'None'}`;
+        if (matched.length > 0) {
+            out += `\n- Requested Lead(s): ${matched.slice(0, 5).map(fmt).join('; ')}`;
+        }
+        return out;
     }
 
     start() {
