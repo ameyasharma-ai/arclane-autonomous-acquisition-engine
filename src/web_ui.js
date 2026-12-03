@@ -70,6 +70,7 @@ class WebUIServer {
         this.dedup = new DeduplicationEngine();
         this.followUp = new FollowUpEngine();
         this.llmClient = new LLMClient();
+        this._sheetContextCache = { ts: 0, text: '' };
 
         // Security Middlewares & Headers
         this.app.use((req, res, next) => {
@@ -589,34 +590,46 @@ class WebUIServer {
                 return res.status(400).json({ success: false, error: 'Message is required' });
             }
 
+            const liveContext = await this.getLiveAssistantContext();
+
             const systemPrompt = `You are the Arclane Controller Bot Command Assistant.
-Answer user questions about how to run commands in the Controller Bot Terminal concisely and accurately.
+Answer user questions about commands, workflows, and live CRM/bot state concisely and accurately.
 Always wrap exact copy-pasteable commands in backticks (e.g. \`/trigger_scrape 'Gyms' 'Patna' 100\`).
 Never invent commands that are not listed below.
 
 AVAILABLE CONTROLLER BOT COMMANDS:
 - \`/trigger_scrape [query] [city] [count]\` — Scrapes Google Maps leads directly into the Google Sheet CRM WITHOUT building websites. Example: \`/trigger_scrape 'Gyms' 'Patna' 100\`.
+  (Important quirk: after scraping finishes, the scraper log prints "Pipeline analysis & website build will begin shortly", which is hardcoded in scraper_runner.js even for scrape-only runs. \`/trigger_scrape\` does NOT auto-build — you must run \`/build {x:y}\` or \`/trigger_analyse <count>\` afterwards.)
 - \`/trigger_analyse [maxLeads]\` — Scans the Google Sheet for unbuilt scraped leads, runs AI audit, and builds & deploys sites. Example: \`/trigger_analyse 5\`.
 - \`/build <id>\` or \`/build {start:end}\` (aliases: \`/fix\`, \`/fix_lead\`, \`/build_lead\`, \`/rebuild\`) — Builds or rebuilds a specific lead by Client ID or range (max 30 per batch). Examples: \`/build 202\`, \`/build {601:605}\`, \`/fix 601-605\`.
 - \`/build_url <maps_url>\` — Scrapes, audits, and builds a site directly from a single Google Maps URL. Example: \`/build_url https://maps.app.goo.gl/...\`.
-- \`/run_full [query] [city] [count]\` — Complete 360° pipeline: Scrape -> Audit -> Build -> Deploy -> WhatsApp hook. Example: \`/run_full 'Gyms' 'Patna' 1\`.
-- \`/trigger_stream [query] [city] [count]\` — Real-time concurrent stream scrape & build. Example: \`/trigger_stream 'Gyms' 'Patna' 10\`.
+- \`/run_full [query] [city] [count]\` (alias: \`/trigger_full\`) — Complete 360° pipeline: Scrape -> Audit -> Build -> Deploy -> WhatsApp hook. Example: \`/run_full 'Gyms' 'Patna' 1\`.
+- \`/trigger_stream [query] [city] [count]\` (alias: \`/stream_scrape\`) — Real-time concurrent stream scrape & build. Example: \`/trigger_stream 'Gyms' 'Patna' 10\`.
 - \`/stream_scrape_vision [query] [locality] [city] [count]\` (aliases: \`/run_vision\`, \`/vision\`) — Vision AI stream scrape & build for a locality. Example: \`/stream_scrape_vision 'Gyms' 'Kankarbagh' 'Patna' 10\`.
 - \`/auto_explore [query] [city] [count]\` — Autonomous micro-locality exploration across a city. Example: \`/auto_explore 'Gyms' 'Patna' 33\`.
 - \`/trigger_send [count]\` — Dispatches WhatsApp outreach wave to built leads. Example: \`/trigger_send 10\`.
+- \`/approve\` or \`/launch\` — Approves and launches queued outreach items.
 - \`/audit_sites\` (aliases: \`/check_sites\`, \`/qa_sites\`, \`/qa\`) — Runs QA audit on built websites.
 - \`/coverage [niche] [city]\` — Shows micro-locality coverage and lead count. Example: \`/coverage Gyms Patna\`.
 - \`/target <number>\` or \`/set_target <number>\` — Dynamically lowers the live scraper target without losing the queue. Example: \`/target 25\`.
 - \`/status\` — Live bot status, active task, and schedule.
 - \`/today\` — Today's acquisition strategy & target niche.
-- \`/reset_plan\` — Aborts manual task and restores the automated 24/7 plan.
+- \`/view_plan\` or \`/plan\` — Views the current scheduled acquisition plan.
+- \`/start_auto\` / \`/pause_auto\` — Starts or pauses the 24/7 autonomous scheduler.
+- \`/reset_plan\` (aliases: \`/resume_plan\`, \`/abort_and_resume\`) — Aborts manual task and restores the automated 24/7 plan.
 - \`/abort\` or \`/stop\` — Emergency halt for active scrapers and builders.
+- \`/llm\` (aliases: \`/model\`, \`/provider\`) — Inspects or switches the active LLM provider/model.
 - \`/login\` — Opens headed Chromium for WhatsApp Web QR authentication.
+- \`/help\` (aliases: \`/commands\`, \`/cmd\`) — Lists available bot commands.
 
 STANDALONE CRM BOT COMMANDS (src/index.js):
 - \`/analyse --range [x:y] - {a,b,c}\` — Runs end-to-end scrape/audit/build for IDs x to y, excluding a,b,c.
 
-If the user wants to scrape 100 leads and only build a handful, tell them to run \`/trigger_scrape 'Gyms' 'Patna' 100\` first, check the assigned Client IDs in the sheet, and then run \`/build {601:605}\` (or \`/trigger_analyse 5\`).`;
+WORKFLOW TIP:
+If the user wants to scrape 100 leads and only build a handful, tell them to run \`/trigger_scrape 'Gyms' 'Patna' 100\` first, check the assigned Client IDs in the sheet (or in the live context below), and then run \`/build {601:605}\` (or \`/trigger_analyse 5\`).
+
+LIVE SYSTEM & GOOGLE SHEET CONTEXT (as of now):
+${liveContext}`;
 
             const recentHistory = Array.isArray(history)
                 ? history.slice(-6).filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
@@ -824,6 +837,68 @@ If the user wants to scrape 100 leads and only build a handful, tell them to run
 
     registerActionHandler(handler) {
         this.commandHandlers['__action'] = handler;
+    }
+
+    async getLiveAssistantContext() {
+        const lines = [];
+        const busy = this.getBusyStatus();
+        lines.push(`- Process State: ${busy.isBusy ? `BUSY (${busy.reason})` : 'IDLE'}`);
+
+        if (this.scheduler && typeof this.scheduler.getStatus === 'function') {
+            try {
+                const s = this.scheduler.getStatus();
+                lines.push(`- Automation Mode: ${s.isAutoRunning ? 'ACTIVE (24/7)' : 'PAUSED'} | Time (IST): ${s.currentTime} | Focus: ${s.todayFocus}`);
+            } catch (e) {}
+        }
+
+        const now = Date.now();
+        if (this._sheetContextCache.text && (now - this._sheetContextCache.ts) < 30000) {
+            lines.push(this._sheetContextCache.text);
+            return lines.join('\n');
+        }
+
+        let sheetSummary = '';
+        try {
+            const sheetRes = await Promise.race([
+                loadGoogleSheet(),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('Sheet timeout')), 3500))
+            ]);
+            const rows = await sheetRes.sheet.getRows();
+            let builtCount = 0;
+            let unbuiltCount = 0;
+            let maxId = 0;
+            const recent = [];
+            for (const r of rows) {
+                const id = parseInt(r.get('Client ID'), 10) || 0;
+                if (id > maxId) maxId = id;
+                const hosted = (r.get('Agency Hosted URL') || '').trim();
+                const status = (r.get('Current Status') || '').trim();
+                if (hosted || /built|sent|closed/i.test(status)) builtCount++;
+                else unbuiltCount++;
+                recent.push({ id, name: r.get('Business Name') || 'Unknown', status: status || 'Scraped', hosted: Boolean(hosted) });
+            }
+            const tail = recent.slice(-5).map(x => `#${x.id} ${x.name} [${x.status}${x.hosted ? ', Built' : ', Unbuilt'}]`).join('; ');
+            sheetSummary = `- Live Google Sheet: ${rows.length} total leads | Highest Client ID: #${maxId} | Built: ${builtCount} | Unbuilt/Pending: ${unbuiltCount}\n- Latest 5 Leads: ${tail || 'None'}`;
+        } catch (sheetErr) {
+            try {
+                const exportPath = path.join(__dirname, '../data_exports/crm_leads_latest.json');
+                if (fs.existsSync(exportPath)) {
+                    const data = JSON.parse(fs.readFileSync(exportPath, 'utf-8'));
+                    const arr = Array.isArray(data) ? data : (data.leads || []);
+                    const maxId = arr.reduce((m, l) => Math.max(m, parseInt(l['Client ID'], 10) || 0), 0);
+                    const tail = arr.slice(-5).map(l => `#${l['Client ID']} ${l['Business Name']} [${l['Current Status'] || 'Unknown'}]`).join('; ');
+                    sheetSummary = `- CRM Snapshot (fallback, live sheet unavailable: ${sheetErr.message}): ${arr.length} leads | Highest ID: #${maxId}\n- Latest 5 Leads: ${tail}`;
+                } else {
+                    sheetSummary = `- Live Google Sheet unavailable (${sheetErr.message})`;
+                }
+            } catch (e) {
+                sheetSummary = `- Live Google Sheet unavailable (${sheetErr.message})`;
+            }
+        }
+
+        this._sheetContextCache = { ts: now, text: sheetSummary };
+        lines.push(sheetSummary);
+        return lines.join('\n');
     }
 
     start() {
