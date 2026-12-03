@@ -871,8 +871,19 @@ ${liveContext}`;
             compactRows = rows.map(r => ({
                 id: parseInt(r.get('Client ID'), 10) || 0,
                 name: r.get('Business Name') || 'Unknown',
+                niche: (r.get('Industry/Niche') || '').trim(),
+                city: (r.get('City/State') || '').trim(),
+                phone: (r.get('Phone/WhatsApp') || '').trim(),
                 status: (r.get('Current Status') || '').trim() || 'Scraped',
-                hosted: (r.get('Agency Hosted URL') || '').trim()
+                priority: (r.get('Priority Level') || '').trim(),
+                rating: (r.get('Ratings') || '').trim(),
+                reviews: (r.get('Number Of Reviews') || '').trim(),
+                timings: (r.get('Timings') || '').trim(),
+                address: (r.get('Address') || '').trim(),
+                existing: (r.get('Existing Website') || '').trim(),
+                hosted: (r.get('Agency Hosted URL') || '').trim(),
+                maps: (r.get('Maps URL') || '').trim(),
+                notes: (r.get('Notes') || '').trim()
             }));
         } catch (sheetErr) {
             try {
@@ -883,8 +894,19 @@ ${liveContext}`;
                     compactRows = arr.map(l => ({
                         id: parseInt(l['Client ID'], 10) || 0,
                         name: l['Business Name'] || 'Unknown',
+                        niche: (l['Industry/Niche'] || '').trim(),
+                        city: (l['City/State'] || '').trim(),
+                        phone: (l['Phone/WhatsApp'] || '').trim(),
                         status: (l['Current Status'] || '').trim() || 'Unknown',
-                        hosted: (l['Agency Hosted URL'] || '').trim()
+                        priority: (l['Priority Level'] || '').trim(),
+                        rating: (l['Ratings'] || '').trim(),
+                        reviews: (l['Number Of Reviews'] || '').trim(),
+                        timings: (l['Timings'] || '').trim(),
+                        address: (l['Address'] || '').trim(),
+                        existing: (l['Existing Website'] || '').trim(),
+                        hosted: (l['Agency Hosted URL'] || '').trim(),
+                        maps: (l['Maps URL'] || '').trim(),
+                        notes: (l['Notes'] || '').trim()
                     }));
                 } else {
                     lines.push(`- Live Google Sheet unavailable (${sheetErr.message})`);
@@ -896,29 +918,89 @@ ${liveContext}`;
 
         if (compactRows) {
             this._sheetContextCache = { ts: now, rows: compactRows };
-            lines.push(this._formatSheetSummary(compactRows, requestedIds));
+            lines.push(this._formatSheetSummary(compactRows, requestedIds, userMessage));
         }
         return lines.join('\n');
     }
 
-    _formatSheetSummary(rows, requestedIds) {
+    _formatSheetSummary(rows, requestedIds, userMessage = '') {
         let builtCount = 0;
         let unbuiltCount = 0;
+        let noWebsiteCount = 0;
         let maxId = 0;
-        const matched = [];
+        const nicheCounts = {};
+        const cityCounts = {};
+        const idMatches = [];
+
         for (const r of rows) {
             if (r.id > maxId) maxId = r.id;
             if (r.hosted || /built|sent|closed/i.test(r.status)) builtCount++;
             else unbuiltCount++;
-            if (requestedIds.has(r.id)) matched.push(r);
+            if (!r.existing) noWebsiteCount++;
+            if (r.niche) nicheCounts[r.niche] = (nicheCounts[r.niche] || 0) + 1;
+            const shortCity = r.city ? r.city.split('/')[1] || r.city.split('/')[0] : '';
+            if (shortCity) cityCounts[shortCity] = (cityCounts[shortCity] || 0) + 1;
+            if (requestedIds.has(r.id)) idMatches.push(r);
         }
-        const fmt = x => `#${x.id} ${x.name} [${x.status}${x.hosted ? `, URL: ${x.hosted}` : ', No URL'}]`;
-        const tail = rows.slice(-5).map(fmt).join('; ');
-        let out = `- Live Google Sheet: ${rows.length} total leads | Highest Client ID: #${maxId} | Built: ${builtCount} | Unbuilt/Pending: ${unbuiltCount}\n- Latest 5 Leads: ${tail || 'None'}`;
-        if (matched.length > 0) {
-            out += `\n- Requested Lead(s): ${matched.slice(0, 5).map(fmt).join('; ')}`;
+
+        const topNiches = Object.entries(nicheCounts).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} (${v})`).join(', ');
+        const topCities = Object.entries(cityCounts).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} (${v})`).join(', ');
+        const fmtShort = x => `#${x.id} ${x.name} [${x.niche || 'N/A'} | ${x.status}${x.hosted ? `, URL: ${x.hosted}` : ', Unbuilt'}]`;
+        const fmtFull = x => [
+            `#ID: ${x.id} | Name: ${x.name}`,
+            `  Niche: ${x.niche || 'N/A'} | City: ${x.city || 'N/A'} | Status: ${x.status} | Priority: ${x.priority || 'N/A'}`,
+            `  Phone/WA: ${x.phone || 'N/A'} | Rating: ${x.rating || 'N/A'}★ (${x.reviews || 0} reviews)`,
+            `  Address: ${x.address || 'N/A'}`,
+            `  Timings: ${x.timings || 'N/A'}`,
+            `  Existing Website: ${x.existing || 'None'} | Agency URL: ${x.hosted || 'Not Built'}`,
+            `  Maps URL: ${x.maps || 'N/A'} | Notes: ${x.notes || 'None'}`
+        ].join('\n');
+
+        const stop = new Set(['what', 'which', 'where', 'when', 'how', 'give', 'show', 'find', 'list', 'tell', 'about', 'entire', 'full', 'info', 'details', 'lead', 'leads', 'across', 'sheet', 'from', 'with', 'that', 'this', 'have', 'does', 'link', 'website', 'without', 'only', 'all', 'the', 'and', 'for', 'are', 'its']);
+        const qLower = String(userMessage).toLowerCase();
+        const tokens = [...new Set(qLower.replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(t => t.length >= 3 && !stop.has(t)))];
+        const wantNoWebsite = /no\s+website|without\s+website|missing\s+website/.test(qLower);
+        const wantUnbuilt = /\bunbuilt\b|not\s+built|pending/.test(qLower);
+        const wantBuilt = /\bbuilt\b/.test(qLower) && !wantUnbuilt;
+
+        let searchMatches = [];
+        if (tokens.length > 0 || wantNoWebsite || wantUnbuilt || wantBuilt) {
+            searchMatches = rows
+                .map(r => {
+                    if (wantNoWebsite && r.existing) return null;
+                    if (wantUnbuilt && (r.hosted || /built|sent|closed/i.test(r.status))) return null;
+                    if (wantBuilt && !r.hosted && !/built|sent|closed/i.test(r.status)) return null;
+                    const hay = `${r.name} ${r.niche} ${r.city} ${r.address} ${r.status}`.toLowerCase();
+                    let score = 0;
+                    for (const t of tokens) {
+                        if (hay.includes(t)) score++;
+                    }
+                    if (tokens.length > 0 && score === 0) return null;
+                    return { r, score };
+                })
+                .filter(Boolean)
+                .sort((a, b) => b.score - a.score || b.r.id - a.r.id)
+                .map(x => x.r);
         }
-        return out;
+
+        const tail = rows.slice(-5).map(fmtShort).join('; ');
+        const parts = [
+            `- Live Google Sheet Overview: ${rows.length} total leads | Highest Client ID: #${maxId} | Built: ${builtCount} | Unbuilt: ${unbuiltCount} | No Existing Website: ${noWebsiteCount}`,
+            `- Top Niches: ${topNiches || 'N/A'}`,
+            `- Top Cities: ${topCities || 'N/A'}`,
+            `- Latest 5 Leads: ${tail || 'None'}`
+        ];
+
+        const fullLeads = idMatches.length > 0
+            ? idMatches.slice(0, 3)
+            : (searchMatches.length > 0 && searchMatches.length <= 3 ? searchMatches : []);
+        if (fullLeads.length > 0) {
+            parts.push(`- Full Lead Details:\n${fullLeads.map(fmtFull).join('\n')}`);
+        }
+        if (searchMatches.length > 0) {
+            parts.push(`- Sheet Search Matches (${searchMatches.length} total found, showing top ${Math.min(15, searchMatches.length)}):\n  ${searchMatches.slice(0, 15).map(fmtShort).join('\n  ')}`);
+        }
+        return parts.join('\n');
     }
 
     start() {
